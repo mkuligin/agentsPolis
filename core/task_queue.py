@@ -7,6 +7,9 @@ import uuid
 from pathlib import Path
 from typing import Dict, Iterable, Optional
 
+from core.task_migrations import CURRENT_SCHEMA_VERSION, migrate_task
+from core.task_schema import TaskValidationError, validate_task
+
 
 TASK_DIRS = [
     "queue/tasks",
@@ -30,15 +33,31 @@ def ensure_workspace(root: str | Path = "workspace") -> Path:
 
 def _read_json(path: Path) -> Dict:
     with path.open("r", encoding="utf-8") as fh:
-        return json.load(fh)
+        raw = json.load(fh)
+    migrated = migrate_task(raw)
+    validated = validate_task(migrated)
+    if validated != raw:
+        if path.suffix == ".lock":
+            _write_lock_json(path, validated)
+        else:
+            _write_json(path, validated)
+    return validated
 
 
 def _write_json(path: Path, data: Dict) -> None:
     # Write through a temp file so readers never observe a partially written task.
+    normalized = validate_task(data)
     tmp = path.with_suffix(path.suffix + ".tmp")
     with tmp.open("w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2, ensure_ascii=True)
+        json.dump(normalized, fh, indent=2, ensure_ascii=True)
     os.replace(tmp, path)
+
+
+def _write_lock_json(path: Path, data: Dict) -> None:
+    # After a task is renamed into `.lock`, this process owns the file and can update it in place.
+    normalized = validate_task(data)
+    with path.open("w", encoding="utf-8") as fh:
+        json.dump(normalized, fh, indent=2, ensure_ascii=True)
 
 
 def log_event(root: str | Path, agent: str, event: str, task_id: str = "", **extra: str) -> None:
@@ -69,6 +88,7 @@ def create_task(
 ) -> Dict:
     ensure_workspace(root)
     task = {
+        "schema_version": CURRENT_SCHEMA_VERSION,
         "id": task_id or f"task-{uuid.uuid4().hex[:10]}",
         "type": task_type,
         "payload": payload,
@@ -91,16 +111,48 @@ def list_tasks(root: str | Path, include_locks: bool = False) -> Iterable[Path]:
     yield from sorted((Path(root) / "queue/tasks").glob(pattern))
 
 
+def iter_task_records(root: str | Path, include_results: bool = True) -> Iterable[Dict]:
+    ensure_workspace(root)
+    directories = [Path(root) / "queue/tasks"]
+    if include_results:
+        directories.append(Path(root) / "queue/results")
+    for directory in directories:
+        for path in sorted(directory.glob("*.json")):
+            try:
+                yield _read_json(path)
+            except (OSError, json.JSONDecodeError, TaskValidationError):
+                continue
+
+
+def task_exists(
+    root: str | Path,
+    task_type: str,
+    *,
+    parent_id: str = "",
+    payload=None,
+    statuses: Optional[set[str]] = None,
+) -> bool:
+    for task in iter_task_records(root):
+        if task.get("type") != task_type:
+            continue
+        if parent_id and task.get("parent_id") != parent_id:
+            continue
+        if payload is not None and task.get("payload") != payload:
+            continue
+        if statuses and task.get("status") not in statuses:
+            continue
+        return True
+    return False
+
+
 def claim_task(root: str | Path, task_type: str, agent: str) -> Optional[Path]:
     now = time.time()
     for path in list_tasks(root):
         try:
             task = _read_json(path)
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError, TaskValidationError):
             continue
         if task.get("type") != task_type or task.get("status") not in {"new", "retry"}:
-            continue
-        if now - float(task.get("created_at", now)) > float(task.get("ttl", 3600)):
             continue
         lock_path = path.with_suffix(".lock")
         try:
@@ -112,7 +164,7 @@ def claim_task(root: str | Path, task_type: str, agent: str) -> Optional[Path]:
         task["worker"] = agent
         task["started_at"] = now
         task["updated_at"] = now
-        _write_json(lock_path, task)
+        _write_lock_json(lock_path, task)
         return lock_path
     return None
 
@@ -130,9 +182,17 @@ def update_task(path: str | Path, **changes) -> Dict:
     return task
 
 
-def release_task(root: str | Path, lock_path: str | Path, status: str, result=None, error: str = "") -> Path:
+def release_task(
+    root: str | Path,
+    lock_path: str | Path,
+    status: str,
+    result=None,
+    error: str = "",
+    **changes,
+) -> Path:
     task_path = Path(lock_path)
     task = _read_json(task_path)
+    task.update(changes)
     task["status"] = status
     task["updated_at"] = time.time()
     if result is not None:
@@ -175,19 +235,19 @@ def restart_expired_tasks(root: str | Path, agent: str = "watchdog") -> list[str
     for lock_path in list_tasks(root, include_locks=True):
         try:
             task = _read_json(lock_path)
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError, TaskValidationError):
             continue
         started = float(task.get("started_at", task.get("updated_at", now)))
         if task.get("status") != "running" or now - started <= float(task.get("ttl", 3600)):
             continue
-        task["retries"] = int(task.get("retries", 0)) + 1
-        if task["retries"] > int(task.get("max_retries", 3)):
+        retries = int(task.get("retries", 0)) + 1
+        if retries > int(task.get("max_retries", 3)):
             # Once the retry budget is exhausted, the watchdog turns the task terminal.
-            release_task(root, lock_path, "failed", error="retry limit exceeded")
+            release_task(root, lock_path, "failed", error="retry limit exceeded", retries=retries)
             log_event(root, agent, "task_failed", task["id"], reason="retry_limit")
         else:
             # Requeue by turning the lock file back into a normal task file.
-            release_task(root, lock_path, "retry", error="ttl expired")
+            release_task(root, lock_path, "retry", error="ttl expired", retries=retries)
             log_event(root, agent, "task_requeued", task["id"], reason="ttl_expired")
             restarted.append(task["id"])
     return restarted

@@ -43,9 +43,8 @@ class LLM:
         low = prompt.lower()
         if "json list" in low or '"type"' in low:
             return (
-                '[{"type":"research","payload":"collect constraints and references"},'
-                '{"type":"code","payload":"implement minimal python solution"},'
-                '{"type":"review","payload":"review generated code"}]'
+                '[{"type":"research","payload":{"topic":"collect constraints and references","goal":"implement minimal python solution"}},'
+                '{"type":"code","payload":{"goal":"implement minimal python solution","context":"keep modules small"}}]'
             )
         if "review" in low:
             return "No critical issues found. Improve naming, add tests, and harden error handling."

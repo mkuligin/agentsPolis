@@ -4,7 +4,7 @@
 
 Система подходит как исследовательский прототип для автономного пайплайна вида:
 
-`lead -> planner -> research / coder / reviewer -> watchdog`
+`lead -> planner -> research / coder -> reviewer -> watchdog`
 
 По умолчанию проект настроен на `ollama` с моделью `qwen3.5:2b`, но может работать и в `mock` режиме, а также через OpenRouter.
 
@@ -33,7 +33,7 @@
   Создаёт стартовую задачу `plan`, если очередь и архив результатов пусты.
 
 - `planner-agent`
-  Получает задачу типа `plan`, раскладывает её на подзадачи и публикует `research`, `code`, `review`.
+  Получает задачу типа `plan`, раскладывает её на подзадачи и публикует `research` и `code`. Задача `review` создаётся после успешного code-stage.
 
 - `research-agent`
   Получает задачу `research`, делает текстовое summary и сохраняет его в knowledge memory. При необходимости может создать дополнительную `code` задачу.
@@ -42,52 +42,46 @@
   Получает задачу `code`, просит LLM сгенерировать Python-код и пишет модуль в `workspace/project/`. Существующие файлы не перезаписывает.
 
 - `reviewer-agent`
-  Получает задачу `review`, читает несколько файлов из `workspace/project/`, просит LLM сделать review и сохраняет результат в session memory.
+  Получает задачу `review`, читает несколько файлов из `workspace/project/`, просит LLM сделать review и сохраняет результат в session memory. Если код ещё не появился, задача уходит в retry/failed по стандартным правилам очереди.
 
 - `watchdog-agent`
   Не обрабатывает обычные задачи. Он периодически проверяет "зависшие" `running` задачи, сравнивает их с TTL и переводит их в `retry` или `failed`.
 
 ### Процессная модель
 
-Все роли стартуют из [run_system.py](/home/mk/code/agentPolis/run_system.py) через `multiprocessing.Process`. Это означает:
+Все роли стартуют из [run_system.py](C:/Users/mk/code/agentsPolis/run_system.py) через `multiprocessing.Process`. Это означает:
 
 - падение одного процесса не ломает память других процессов
 - у каждого агента свой polling loop
 - доступ к общей очереди синхронизируется только через файловую систему
+- основной процесс перезапускает агента после аварийного выхода и пишет это в event log
 
 ## Структура проекта
 
-### Корневые модули
+### Каталоги
 
-- [task_queue.py](/home/mk/code/agentPolis/task_queue.py)
-  Центральная логика файловой очереди: создание задач, listing, claim/release, запись результатов, логирование событий, перезапуск просроченных задач.
+- [agents](C:/Users/mk/code/agentsPolis/agents)
+  Реализации агентов и общий базовый класс: [agent_base.py](C:/Users/mk/code/agentsPolis/agents/agent_base.py), [planner_agent.py](C:/Users/mk/code/agentsPolis/agents/planner_agent.py), [research_agent.py](C:/Users/mk/code/agentsPolis/agents/research_agent.py), [coder_agent.py](C:/Users/mk/code/agentsPolis/agents/coder_agent.py), [reviewer_agent.py](C:/Users/mk/code/agentsPolis/agents/reviewer_agent.py), [watchdog_agent.py](C:/Users/mk/code/agentsPolis/agents/watchdog_agent.py).
 
-- [llm_adapter.py](/home/mk/code/agentPolis/llm_adapter.py)
-  Унифицированный адаптер для LLM. Даёт единый интерфейс `LLM.generate(prompt)` вне зависимости от провайдера.
+- [core](C:/Users/mk/code/agentsPolis/core)
+  Инфраструктурные модули: [task_queue.py](C:/Users/mk/code/agentsPolis/core/task_queue.py), [task_schema.py](C:/Users/mk/code/agentsPolis/core/task_schema.py), [task_migrations.py](C:/Users/mk/code/agentsPolis/core/task_migrations.py), [task_payloads.py](C:/Users/mk/code/agentsPolis/core/task_payloads.py), [llm_adapter.py](C:/Users/mk/code/agentsPolis/core/llm_adapter.py).
 
-- [agent_base.py](/home/mk/code/agentPolis/agent_base.py)
-  Общий базовый класс для агентов, которые потребляют задачи из очереди. Здесь лежат polling loop, error handling, retries и event logging.
+- [scripts](C:/Users/mk/code/agentsPolis/scripts)
+  Реальные entrypoint-ы и утилиты: [run_system.py](C:/Users/mk/code/agentsPolis/scripts/run_system.py), [smoke_test.py](C:/Users/mk/code/agentsPolis/scripts/smoke_test.py), [migrate_workspace.py](C:/Users/mk/code/agentsPolis/scripts/migrate_workspace.py).
 
-- [planner_agent.py](/home/mk/code/agentPolis/planner_agent.py)
-  Реализация `planner-agent`.
+- [tests](C:/Users/mk/code/agentsPolis/tests)
+  Набор unit- и integration-тестов.
 
-- [research_agent.py](/home/mk/code/agentPolis/research_agent.py)
-  Реализация `research-agent`.
+### Корневые entrypoint-ы
 
-- [coder_agent.py](/home/mk/code/agentPolis/coder_agent.py)
-  Реализация `coder-agent`.
+- [run_system.py](C:/Users/mk/code/agentsPolis/run_system.py)
+  Совместимый entrypoint для запуска системы из корня репозитория.
 
-- [reviewer_agent.py](/home/mk/code/agentPolis/reviewer_agent.py)
-  Реализация `reviewer-agent`.
+- [smoke_test.py](C:/Users/mk/code/agentsPolis/smoke_test.py)
+  Совместимый entrypoint smoke-теста.
 
-- [watchdog_agent.py](/home/mk/code/agentPolis/watchdog_agent.py)
-  Реализация `watchdog-agent`.
-
-- [run_system.py](/home/mk/code/agentPolis/run_system.py)
-  Точка входа. Создаёт workspace, поднимает процессы агентов и держит систему живой до остановки.
-
-- [smoke_test.py](/home/mk/code/agentPolis/smoke_test.py)
-  Минимальный smoke-тест LLM-интеграции с длинным таймаутом по умолчанию.
+- [migrate_workspace.py](C:/Users/mk/code/agentsPolis/migrate_workspace.py)
+  Совместимый entrypoint для офлайн-миграции task-файлов в `workspace/`.
 
 ## Структура `workspace/`
 
@@ -202,7 +196,7 @@ workspace/
 
 ### Как работает claim
 
-Ключевой механизм устойчивости находится в [task_queue.py](/home/mk/code/agentPolis/task_queue.py):
+Ключевой механизм устойчивости находится в [task_queue.py](C:/Users/mk/code/agentsPolis/core/task_queue.py):
 
 1. агент перебирает `.json` файлы в `queue/tasks/`
 2. читает задачу
@@ -218,7 +212,7 @@ workspace/
 После выполнения агент вызывает `release_task(...)`:
 
 - для `done` и `failed` задача переносится в `queue/results/`
-- для `retry` задача возвращается из `.lock` обратно в `queue/tasks/`
+- для `retry` задача возвращается из `.lock` обратно в `queue/tasks/` с обновлённым счётчиком `retries`
 
 Таким образом, горячая очередь остаётся чистой, а завершённые результаты складируются отдельно.
 
@@ -321,7 +315,7 @@ Research-agent:
 2. сохраняет plain-text summary в `memory/knowledge/`
 3. по простой эвристике может создать дополнительную `code` задачу
 
-Эвристика сейчас минимальная: если в summary встречается слово `code`, агент добавляет новую `code` задачу, пока глубина не превысила 2.
+Эвристика сейчас минимальная: если в summary встречается слово `code`, агент добавляет новую `code` задачу, пока глубина не превысила 2. При этом агент не создаёт дубликат, если такой follow-up уже есть.
 
 ### `coder_agent.py`
 
@@ -334,6 +328,7 @@ Coder-agent:
 5. убирает markdown fences, если модель их добавила
 6. подставляет безопасный stub, если ответ модели слишком слабый
 7. пишет итоговый модуль на диск
+8. создаёт follow-up задачу `review`, если она ещё не существует
 
 Принцип здесь консервативный: лучше сохранить stub, чем сломать пайплайн.
 
@@ -344,7 +339,8 @@ Reviewer-agent:
 1. читает до 5 Python-файлов из `workspace/project/`
 2. обрезает каждый до 1200 символов
 3. формирует prompt для review
-4. сохраняет вывод в `memory/session/`
+4. если файлов нет, завершает задачу ошибкой, чтобы она ушла в retry
+5. сохраняет вывод в `memory/session/`
 
 Ограничение контекста нужно для маленьких локальных моделей и чтобы prompt не рос бесконтрольно.
 
@@ -368,8 +364,9 @@ Watchdog-agent не получает задания из обычной очер
 1. создаёт workspace
 2. запускает `lead`, `planner`, `research`, `coder`, `reviewer`, `watchdog`
 3. печатает краткую информацию о старте
-4. держит основной процесс живым
-5. по `Ctrl+C` или `SIGTERM` завершает дочерние процессы
+4. следит за дочерними процессами и перезапускает умершие агенты
+5. держит основной процесс живым
+6. по `Ctrl+C` или `SIGTERM` завершает дочерние процессы
 
 `lead-agent` создаёт стартовую `plan` задачу только если:
 
@@ -414,6 +411,8 @@ Watchdog-agent не получает задания из обычной очер
 - `task_failed`
 - `task_requeued`
 - `watchdog_cycle`
+- `agent_exited`
+- `agent_restarted`
 
 Этот лог нужен для трассировки и постмортем-анализа.
 
@@ -449,7 +448,7 @@ Watchdog-agent не получает задания из обычной очер
   API-ключ OpenRouter.
 
 - `SMOKE_PROMPT`
-  Prompt для [smoke_test.py](/home/mk/code/agentPolis/smoke_test.py).
+  Prompt для [smoke_test.py](C:/Users/mk/code/agentsPolis/smoke_test.py).
 
 ### Провайдер по умолчанию
 
@@ -461,47 +460,59 @@ Watchdog-agent не получает задания из обычной очер
 Если локальная модель работает на CPU, ответы могут быть очень медленными. В этом случае:
 
 - увеличивайте `LLM_TIMEOUT`
-- используйте [smoke_test.py](/home/mk/code/agentPolis/smoke_test.py) для точечной проверки
+- используйте [smoke_test.py](C:/Users/mk/code/agentsPolis/smoke_test.py) для точечной проверки
 - переключайтесь на `mock`, если вам нужен быстрый dry-run логики очереди
+
+### Миграция workspace
+
+- `python migrate_workspace.py --check`
+  Проверяет, есть ли в `workspace/` устаревшие task-файлы.
+
+- `python migrate_workspace.py`
+  Применяет миграции и переписывает task-файлы в текущую версию схемы.
 
 ## Запуск
 
 ### Установка
 
-```bash
-python3 -m venv .venv
-. .venv/bin/activate
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
 
 ### Основной запуск
 
-```bash
-python3 run_system.py
+```powershell
+python run_system.py
 ```
 
 ### Запуск с явной целью
 
-```bash
-SYSTEM_GOAL="implement simple REST authentication" python3 run_system.py
+```powershell
+$env:SYSTEM_GOAL="implement simple REST authentication"
+python run_system.py
 ```
 
 ### Быстрый dry-run без реальной модели
 
-```bash
-LLM_PROVIDER=mock python3 run_system.py
+```powershell
+$env:LLM_PROVIDER="mock"
+python run_system.py
 ```
 
 ### Smoke-тест LLM с длинным таймаутом
 
-```bash
-.venv/bin/python smoke_test.py
+```powershell
+python smoke_test.py
 ```
 
 Пример с явной моделью:
 
-```bash
-LLM_PROVIDER=ollama LLM_MODEL=qwen3.5:2b .venv/bin/python smoke_test.py
+```powershell
+$env:LLM_PROVIDER="ollama"
+$env:LLM_MODEL="qwen3.5:2b"
+python smoke_test.py
 ```
 
 ## Как всё взаимодействует на практике
@@ -509,9 +520,9 @@ LLM_PROVIDER=ollama LLM_MODEL=qwen3.5:2b .venv/bin/python smoke_test.py
 Типичный сценарий после старта:
 
 1. `lead-agent` создаёт `plan` задачу с текстом из `SYSTEM_GOAL`
-2. `planner-agent` забирает её и создаёт `research`, `code`, `review`
+2. `planner-agent` забирает её и создаёт `research` и `code`
 3. `research-agent` пишет summary в `memory/knowledge/`
-4. `coder-agent` пишет модуль в `project/`
+4. `coder-agent` пишет модуль в `project/` и публикует `review`
 5. `reviewer-agent` анализирует код и сохраняет review в `memory/session/`
 6. `watchdog-agent` следит, чтобы зависшие `.lock` задачи не остались навсегда в `running`
 
@@ -537,7 +548,7 @@ LLM_PROVIDER=ollama LLM_MODEL=qwen3.5:2b .venv/bin/python smoke_test.py
 
 - нет приоритизации задач
 - нет маршрутизации между несколькими экземплярами одного типа агента
-- нет дедупликации задач
+- нет общей дедупликации всех типов задач, кроме защит от дублей для follow-up `code` и `review`
 - нет подтверждения человеком перед публикацией подзадач
 - нет контроля схемы JSON через Pydantic или аналогичные библиотеки
 - `research-agent` использует очень простую эвристику для создания `code` задач
@@ -549,20 +560,20 @@ LLM_PROVIDER=ollama LLM_MODEL=qwen3.5:2b .venv/bin/python smoke_test.py
 
 Полезные команды:
 
-```bash
-.venv/bin/python -m py_compile *.py
+```powershell
+python -m compileall .
 ```
 
-```bash
-find workspace -maxdepth 3 -type f | sort
+```powershell
+Get-ChildItem workspace -Recurse -File | Sort-Object FullName
 ```
 
-```bash
-sed -n '1,80p' workspace/logs/events.jsonl
+```powershell
+Get-Content workspace\logs\events.jsonl -TotalCount 80
 ```
 
-```bash
-ls workspace/queue/results
+```powershell
+Get-ChildItem workspace\queue\results
 ```
 
 Если задачи зависают:

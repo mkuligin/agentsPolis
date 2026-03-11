@@ -6,8 +6,8 @@ import traceback
 from abc import ABC, abstractmethod
 from pathlib import Path
 
-from llm_adapter import LLM
-from task_queue import claim_task, load_task, log_event, release_task, update_task
+from core.llm_adapter import LLM
+from core.task_queue import claim_task, load_task, log_event, release_task
 
 
 class AgentBase(ABC):
@@ -50,6 +50,7 @@ class AgentBase(ABC):
                     self.root,
                     lock_path,
                     status,
+                    retries=retries,
                     error=json.dumps(
                         {
                             "message": str(exc),
@@ -58,8 +59,4 @@ class AgentBase(ABC):
                         }
                     ),
                 )
-                if status == "retry":
-                    # `release_task` writes the retry task back; then we increment the retry counter.
-                    path = self.root / "queue/tasks" / f"{task['id']}.json"
-                    update_task(path, retries=retries)
                 log_event(self.root, self.name, f"task_{status}", task["id"], reason=str(exc))

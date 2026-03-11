@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 
-from task_queue import log_event, restart_expired_tasks
+from core.task_queue import log_event, restart_expired_tasks
 
 
 class WatchdogAgent:
